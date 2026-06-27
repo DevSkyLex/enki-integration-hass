@@ -65,6 +65,21 @@ def normalize_power_state(last_reported: Any, endpoint: int) -> str:
     return "OFF"
 
 
+def select_light_color_mode(*, has_color_temp: bool, has_brightness: bool) -> str:
+    """Pick the single Home Assistant color mode value for an Enki light.
+
+    Home Assistant forbids combining a color mode (e.g. ``color_temp``) with
+    ``brightness`` or ``onoff`` in ``supported_color_modes``: a color mode
+    already implies brightness control. Return the most capable single mode as
+    its ``ColorMode`` *value* string.
+    """
+    if has_color_temp:
+        return "color_temp"
+    if has_brightness:
+        return "brightness"
+    return "onoff"
+
+
 def enki_rotation_to_direction(value: Any) -> str | None:
     """Map Enki rotation / season value to a Home Assistant fan direction."""
     if value is None:

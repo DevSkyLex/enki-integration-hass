@@ -18,6 +18,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DEVICE_TYPE_FANS, DEVICE_TYPE_LIGHTS, DOMAIN
 from .coordinator import EnkiCoordinator
 from .entity import EnkiEntity
+from .helpers import select_light_color_mode
 from .models import EnkiDevice
 
 
@@ -139,13 +140,17 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
         if not modes and "switch_electrical_power" in capabilities:
             modes.add(ColorMode.ONOFF)
 
-        self._attr_supported_color_modes = modes or {ColorMode.ONOFF}
-        if ColorMode.COLOR_TEMP in modes:
-            self._attr_color_mode = ColorMode.COLOR_TEMP
-        elif ColorMode.BRIGHTNESS in modes:
-            self._attr_color_mode = ColorMode.BRIGHTNESS
-        else:
-            self._attr_color_mode = ColorMode.ONOFF
+        # Home Assistant forbids combining a color mode (e.g. COLOR_TEMP) with
+        # BRIGHTNESS or ONOFF: a color mode already implies brightness control.
+        # Pick the single most capable mode.
+        color_mode = ColorMode(
+            select_light_color_mode(
+                has_color_temp=ColorMode.COLOR_TEMP in modes,
+                has_brightness=ColorMode.BRIGHTNESS in modes,
+            )
+        )
+        self._attr_color_mode = color_mode
+        self._attr_supported_color_modes = {color_mode}
 
     @property
     def is_on(self) -> bool:
