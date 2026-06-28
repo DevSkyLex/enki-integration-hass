@@ -192,9 +192,15 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
         # Fixed mode set in __init__ when only one mode is supported.
         if self._attr_color_mode is not None:
             return self._attr_color_mode
-        # HS + COLOR_TEMP both supported: a colorTemperature value means the bulb
-        # is in tunable-white mode, otherwise it is showing a colour.
-        if self._device.last_reported_value.get("colorTemperature"):
+        # HS + COLOR_TEMP both supported: trust the bulb's reported colorMode
+        # ("hs" colour vs "ct" tunable white), falling back to colorTemperature.
+        reported = self._device.last_reported_value
+        mode = reported.get("colorMode")
+        if mode == "hs":
+            return ColorMode.HS
+        if mode == "ct":
+            return ColorMode.COLOR_TEMP
+        if reported.get("colorTemperature"):
             return ColorMode.COLOR_TEMP
         return ColorMode.HS
 
@@ -207,13 +213,13 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
         node_id = self._device.node_id
         if ATTR_HS_COLOR in kwargs:
             hue, saturation = hs_to_enki(*kwargs[ATTR_HS_COLOR])
-            await self.coordinator.api.async_change_light_state(home_id, node_id, "hue", hue)
-            await self.coordinator.api.async_change_light_state(
-                home_id, node_id, "saturation", saturation
+            await self.coordinator.api.async_change_light_color(
+                home_id, node_id, hue, saturation
             )
             self.coordinator.update_cached_value(node_id, "hue", hue)
             self.coordinator.update_cached_value(node_id, "saturation", saturation)
             # Switching to a colour leaves tunable-white mode.
+            self.coordinator.update_cached_value(node_id, "colorMode", "hs")
             self.coordinator.update_cached_value(node_id, "colorTemperature", None)
         elif ATTR_BRIGHTNESS in kwargs:
             value = round(kwargs[ATTR_BRIGHTNESS] * self._brightness_max / 255, 2)

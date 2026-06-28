@@ -451,13 +451,47 @@ class EnkiAPI:
         parameter: str,
         value: Any,
     ) -> None:
+        # Setting colorTemperature also forces the bulb into tunable-white mode.
+        updates = {parameter: value}
+        if parameter == "colorTemperature":
+            updates["colorMode"] = "ct"
+        await self._post_light_state(home_id, node_id, updates)
+
+    async def async_change_light_color(
+        self,
+        home_id: str,
+        node_id: str,
+        hue: float,
+        saturation: float,
+    ) -> None:
+        """Set an HS colour and switch the bulb into colour mode.
+
+        colorTemperature is removed from the payload so it cannot keep the bulb
+        in tunable-white mode.
+        """
+        await self._post_light_state(
+            home_id,
+            node_id,
+            {"colorMode": "hs", "hue": hue, "saturation": saturation},
+            drop_keys=("colorTemperature",),
+        )
+
+    async def _post_light_state(
+        self,
+        home_id: str,
+        node_id: str,
+        updates: dict[str, Any],
+        drop_keys: tuple[str, ...] = (),
+    ) -> None:
         await self._ensure_token()
         current = await self._get_light_state(home_id, node_id)
         payload = dict(current.get("lastReportedValue", {}))
-        # Same merge order as the Enki app: default ON, then apply the requested field
-        # (so `power` OFF overwrites ON for turn_off).
+        # Same merge order as the Enki app: default ON, then apply the requested
+        # fields (so `power` OFF overwrites ON for turn_off).
         payload["power"] = "ON"
-        payload[parameter] = value
+        for key in drop_keys:
+            payload.pop(key, None)
+        payload.update(updates)
         session = await self._get_session()
         async with session.post(
             f"{ENKI_BASE_URL}/api-enki-lighting-prod/v1/lighting/{node_id}/change-light-state",
