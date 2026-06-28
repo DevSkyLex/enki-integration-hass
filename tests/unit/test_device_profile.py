@@ -39,6 +39,32 @@ def test_profile_to_export_dict_excludes_sensitive_keys() -> None:
     assert "homeId" not in export["possible_values"]
 
 
+def test_possible_values_preserves_unknown_color_capability() -> None:
+    record = build_discovery_record(
+        device_type="lights",
+        bff_device_type="lights",
+        capabilities=["change_color"],
+        possible_values={
+            "change_color": {
+                "type": "hueSaturation",
+                "hue": {"min": 0, "max": 360},
+                "saturation": {"min": 0, "max": 100},
+                "nodeId": "must-not-appear",
+            },
+        },
+        manufacturer="lexman",
+        model="rgb_bulb",
+        firmware_version="1.0.0",
+        supported_by_integration=True,
+    )
+    export = profile_to_export_dict(record, integration_version="x", ha_version="x")
+    color = export["possible_values"]["change_color"]
+    assert color["type"] == "hueSaturation"
+    assert color["hue"] == {"min": 0, "max": 360}
+    assert color["saturation"] == {"min": 0, "max": 100}
+    assert "nodeId" not in color
+
+
 def test_profile_fingerprint_stable_across_versions() -> None:
     record = _sample_record()
     first = profile_to_export_dict(record, integration_version="1.0.0", ha_version="2024.1")

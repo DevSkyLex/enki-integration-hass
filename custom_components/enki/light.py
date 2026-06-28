@@ -7,6 +7,7 @@ from typing import Any
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
 )
@@ -18,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DEVICE_TYPE_FANS, DEVICE_TYPE_LIGHTS, DOMAIN
 from .coordinator import EnkiCoordinator
 from .entity import EnkiEntity
-from .helpers import select_light_color_mode
+from .helpers import enki_to_hs, hs_to_enki, select_light_color_modes
 from .models import EnkiDevice
 
 
@@ -132,6 +133,10 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
                 self._attr_min_color_temp_kelvin = DEFAULT_MIN_KELVIN
                 self._attr_max_color_temp_kelvin = DEFAULT_MAX_KELVIN
 
+        has_hs = "change_hue" in capabilities and "change_saturation" in capabilities
+        if has_hs:
+            modes.add(ColorMode.HS)
+
         if "change_brightness" in capabilities:
             modes.add(ColorMode.BRIGHTNESS)
             brightness_range = possible.get("change_brightness", {}).get("range", {})
@@ -140,17 +145,22 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
         if not modes and "switch_electrical_power" in capabilities:
             modes.add(ColorMode.ONOFF)
 
-        # Home Assistant forbids combining a color mode (e.g. COLOR_TEMP) with
-        # BRIGHTNESS or ONOFF: a color mode already implies brightness control.
-        # Pick the single most capable mode.
-        color_mode = ColorMode(
-            select_light_color_mode(
+        # Home Assistant forbids combining BRIGHTNESS or ONOFF with a real color
+        # mode (a color mode already implies brightness control), but it does
+        # allow HS + COLOR_TEMP together. Resolve to the most capable valid set.
+        supported = {
+            ColorMode(value)
+            for value in select_light_color_modes(
+                has_hs=ColorMode.HS in modes,
                 has_color_temp=ColorMode.COLOR_TEMP in modes,
                 has_brightness=ColorMode.BRIGHTNESS in modes,
             )
-        )
-        self._attr_color_mode = color_mode
-        self._attr_supported_color_modes = {color_mode}
+        }
+        self._attr_supported_color_modes = supported
+        # When only one mode is supported it is always the active one. With both
+        # HS and COLOR_TEMP, `color_mode` is computed from current state.
+        if len(supported) == 1:
+            self._attr_color_mode = next(iter(supported))
 
     @property
     def is_on(self) -> bool:
@@ -168,6 +178,26 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
         raw = self._device.last_reported_value.get("colorTemperature")
         return int(raw.strip("TK")) if raw else None
 
+    @property
+    def hs_color(self) -> tuple[float, float] | None:
+        if self._attr_supported_color_modes is None or ColorMode.HS not in (
+            self._attr_supported_color_modes
+        ):
+            return None
+        reported = self._device.last_reported_value
+        return enki_to_hs(reported.get("hue"), reported.get("saturation"))
+
+    @property
+    def color_mode(self) -> ColorMode | None:
+        # Fixed mode set in __init__ when only one mode is supported.
+        if self._attr_color_mode is not None:
+            return self._attr_color_mode
+        # HS + COLOR_TEMP both supported: a colorTemperature value means the bulb
+        # is in tunable-white mode, otherwise it is showing a colour.
+        if self._device.last_reported_value.get("colorTemperature"):
+            return ColorMode.COLOR_TEMP
+        return ColorMode.HS
+
     def _closest_color_temp(self, target: int) -> str:
         best = min(self._color_temp_values, key=lambda value: abs(value - target))
         return f"T{best}K"
@@ -175,7 +205,17 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         home_id = self._device.home_id
         node_id = self._device.node_id
-        if ATTR_BRIGHTNESS in kwargs:
+        if ATTR_HS_COLOR in kwargs:
+            hue, saturation = hs_to_enki(*kwargs[ATTR_HS_COLOR])
+            await self.coordinator.api.async_change_light_state(home_id, node_id, "hue", hue)
+            await self.coordinator.api.async_change_light_state(
+                home_id, node_id, "saturation", saturation
+            )
+            self.coordinator.update_cached_value(node_id, "hue", hue)
+            self.coordinator.update_cached_value(node_id, "saturation", saturation)
+            # Switching to a colour leaves tunable-white mode.
+            self.coordinator.update_cached_value(node_id, "colorTemperature", None)
+        elif ATTR_BRIGHTNESS in kwargs:
             value = round(kwargs[ATTR_BRIGHTNESS] * self._brightness_max / 255, 2)
             await self.coordinator.api.async_change_light_state(
                 home_id, node_id, "brightness", value
