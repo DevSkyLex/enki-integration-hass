@@ -10,15 +10,40 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import ModuleType
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "custom_components"))
+ENKI_DIR = Path(__file__).resolve().parents[1] / "custom_components" / "enki"
 
-from enki.api import EnkiAPI  # noqa: E402
-from enki.device_profile import profile_fingerprint, profile_to_export_dict  # noqa: E402
+
+def _load_enki_module(name: str) -> ModuleType:
+    """Load an ``enki`` submodule by path, without importing the package
+    ``__init__`` (which pulls in Home Assistant and is unavailable here)."""
+    full_name = f"enki.{name}"
+    if full_name in sys.modules:
+        return sys.modules[full_name]
+    spec = importlib.util.spec_from_file_location(full_name, ENKI_DIR / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[full_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# Register a minimal ``enki`` package so intra-package imports (``from .const``)
+# resolve without executing the real ``enki/__init__.py``.
+if "enki" not in sys.modules:
+    pkg = ModuleType("enki")
+    pkg.__path__ = [str(ENKI_DIR)]
+    sys.modules["enki"] = pkg
+
+EnkiAPI = _load_enki_module("api").EnkiAPI
+_device_profile = _load_enki_module("device_profile")
+profile_fingerprint = _device_profile.profile_fingerprint
+profile_to_export_dict = _device_profile.profile_to_export_dict
 
 
 async def main(username: str, password: str, export: bool) -> None:

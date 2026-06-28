@@ -37,13 +37,17 @@ _SENSITIVE_STATE_KEYS = frozenset(
 def _sanitize_possible_values(values: dict[str, Any]) -> dict[str, Any]:
     sanitized: dict[str, Any] = {}
     for key, value in values.items():
-        if not isinstance(key, str):
+        if not isinstance(key, str) or key in _SENSITIVE_STATE_KEYS:
             continue
         if isinstance(value, dict):
-            entry = {k: v for k, v in value.items() if k in {"values", "type", "min", "max"}}
+            entry = {
+                k: v
+                for k, v in value.items()
+                if isinstance(k, str) and k not in _SENSITIVE_STATE_KEYS
+            }
             if entry:
                 sanitized[key] = entry
-        elif isinstance(value, list):
+        elif isinstance(value, (list, str, int, float, bool)):
             sanitized[key] = value
     return sanitized
 
