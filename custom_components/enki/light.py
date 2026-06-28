@@ -236,6 +236,8 @@ class EnkiLightEntity(EnkiEntity, LightEntity):
                 home_id, node_id, "colorTemperature", value
             )
             self.coordinator.update_cached_value(node_id, "colorTemperature", value)
+            # Setting a temperature switches the bulb out of colour mode.
+            self.coordinator.update_cached_value(node_id, "colorMode", "ct")
         else:
             await self.coordinator.api.async_change_light_state(home_id, node_id, "power", "ON")
             self.coordinator.update_cached_value(node_id, "power", "ON")
